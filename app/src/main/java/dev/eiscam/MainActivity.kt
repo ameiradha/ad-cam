@@ -30,7 +30,9 @@ class MainActivity : Activity() {
     private lateinit var ov: Overlay
     private lateinit var status: TextView
     private lateinit var shutter: Button
-    private lateinit var panel: LinearLayout
+    private lateinit var bar: LinearLayout
+    private lateinit var cur: LinearLayout
+    private lateinit var pages: List<LinearLayout>
     private lateinit var sizeSpin: Spinner
     private lateinit var nrSpin: Spinner
     private lateinit var idSpin: Spinner
@@ -83,7 +85,7 @@ class MainActivity : Activity() {
         v.forEach { addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
     }
     private fun head(t: String) = TextView(this).apply { text = "— $t"; textSize = 11f; setTextColor(Color.CYAN); setPadding(0, 14, 0, 2) }
-    private fun add(v: View) { panel.addView(v) }
+    private fun add(v: View) { cur.addView(v) }
     private fun log(m: String) = ui.post {
         lines.addLast(m); while (lines.size > 6) lines.removeFirst()
         status.text = lines.joinToString("\n")
@@ -134,16 +136,30 @@ class MainActivity : Activity() {
             addView(ov, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
             addView(status, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
         }
-        panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(10, 6, 10, 20) }
-        val pw = (300 * resources.displayMetrics.density).toInt()
+        tv.ar = 0.75f; ov.ar = 0.75f
+        bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pages = List(3) { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(10, 6, 10, 20) } }
+        pages.forEachIndexed { i, p -> p.visibility = if (i == 0) View.VISIBLE else View.GONE }
+        val tabNames = listOf("Kamera", "EIS", "Manual")
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tabNames.forEachIndexed { i, n ->
+            tabs.addView(btn(n) { pages.forEachIndexed { j, p -> p.visibility = if (i == j) View.VISIBLE else View.GONE } },
+                LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; pages.forEach { addView(it) } }
         setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(left, LinearLayout.LayoutParams(0, -1, 1f))
-            addView(ScrollView(this@MainActivity).apply { addView(panel); setBackgroundColor(Color.parseColor("#202020")) }, LinearLayout.LayoutParams(pw, -1))
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#202020"))
+            addView(left, LinearLayout.LayoutParams(-1, 0, 11f))
+            addView(bar, LinearLayout.LayoutParams(-1, -2))
+            addView(tabs, LinearLayout.LayoutParams(-1, -2))
+            addView(ScrollView(this@MainActivity).apply { addView(content) }, LinearLayout.LayoutParams(-1, 0, 9f))
         })
         cam = Cam(this, tv) { log(it) }
         cam.onSize = { w, h ->
-            val ar = w / h.toFloat()
+            @Suppress("DEPRECATION")
+            val rot = windowManager.defaultDisplay.rotation
+            val ar = if (rot == Surface.ROTATION_0 || rot == Surface.ROTATION_180) h / w.toFloat() else w / h.toFloat()
             tv.ar = ar; ov.ar = ar; tv.requestLayout(); ov.requestLayout()
         }
         cam.onLenses = { onLensesReady() }
@@ -188,26 +204,45 @@ class MainActivity : Activity() {
 
     private fun buildPanel() {
         val s = cam.s
-        // capture
-        shutter = btn("● SHOOT") { trigger() }
-        add(row(spin(listOf("Photo", "Video")) { i ->
-            s.video = i == 1; shutter.text = if (s.video) "● REC" else "● SHOOT"; cam.restart()
-        }, shutter))
+        // ---- fixed bar: lens + mode + shutter ----
+        shutter = btn("● SHOOT") { trigger() }.apply { textSize = 15f }
         val lr = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (r in listOf(0.6f, 1f, 2f, 4f)) {
             val bt = btn(if (r < 1f) ".6x" else "${r.toInt()}x") { cam.lenses.firstOrNull { it.ratio == r }?.let { cam.selectLens(it) } }
             bt.isEnabled = false; lensBtns[r] = bt
             lr.addView(bt, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        add(lr)
+        bar.addView(lr)
+        bar.addView(row(spin(listOf("Photo", "Video")) { i ->
+            s.video = i == 1; shutter.text = if (s.video) "● REC" else "● SHOOT"; cam.restart()
+        }, shutter))
 
-        // stabilization / NR
+        // ================= tab 1: Kamera =================
+        cur = pages[0]
         add(head("stabilization / noise"))
         add(spin(listOf("No stabilization", "EIS only", "OIS + EIS"), 1) { s.stab = it; cam.update() })
         nrSpin = spin(listOf("default")) { i -> s.nr = if (i == 0) -1 else nrList.getOrElse(i - 1) { -1 }; cam.update() }
         add(nrSpin)
 
-        // EIS ID
+        add(head("video"))
+        sizeSpin = spin(listOf("-")) { i -> sizeList.getOrNull(i)?.let { s.vw = it.width; s.vh = it.height; if (s.video) cam.restart() } }
+        add(sizeSpin)
+        add(row(spin(listOf("24 fps", "30 fps", "60 fps"), 1) { s.fps = intArrayOf(24, 30, 60)[it]; if (s.video) cam.restart() },
+            spin(listOf("H.264", "HEVC")) { s.hevc = it == 1; if (s.video) cam.restart() }))
+        add(spin(listOf("8 Mbps", "20 Mbps", "50 Mbps", "100 Mbps"), 1) { s.mbps = intArrayOf(8, 20, 50, 100)[it]; if (s.video) cam.restart() })
+
+        add(head("photo / misc"))
+        add(chk("RAW (DNG) + JPEG") { s.raw = it; if (!s.video) cam.restart() })
+        add(row(spin(listOf("no timer", "3 s", "10 s")) { timerIdx = it }, spin(listOf("single", "burst 5", "burst 10")) { burstIdx = it }))
+        add(row(chk("grid") { ov.grid = it; ov.invalidate() }, chk("level") { ov.level = it; ov.invalidate() }, chk("hist") { ov.hist = it; ov.invalidate() }))
+        add(row(chk("shutter sound") { s.sound = it }, chk("geotag") { s.geo = it }))
+
+        add(head("tools"))
+        add(row(btn("Device info") { dialog("Cameras", cam.info()) },
+            btn("EIS log") { dialog("EIS log + files in " + getExternalFilesDir(null)?.path, prefs.getString("eislog", "(empty)")!!) }))
+
+        // ================= tab 2: EIS =================
+        cur = pages[1]
         add(head("EIS session ID (vendor tag)"))
         tagE = EditText(this).apply { hint = "vendor tag name"; textSize = 12f; setSingleLine(); setText(prefs.getString("tag", "")) }
         add(tagE)
@@ -227,7 +262,6 @@ class MainActivity : Activity() {
         }, btn("Apply tag") { syncEis(); cam.restart() }))
         add(row(btn("Mark ✓ stable") { cam.note(cam.s.eisId ?: "-", "STABLE") }, btn("Mark ✗ not") { cam.note(cam.s.eisId ?: "-", "NOT stable") }))
 
-        // presets
         add(head("presets"))
         nameE = EditText(this).apply { hint = "preset name (e.g. brand)"; textSize = 12f; setSingleLine() }
         add(nameE)
@@ -248,45 +282,28 @@ class MainActivity : Activity() {
             btn("Import←clip") {
                 try {
                     val t = cm.primaryClip?.getItemAt(0)?.text?.toString() ?: return@btn
-                    val inc = JSONObject(t); val cur = presets()
-                    inc.keys().forEach { cur.put(it, inc.get(it)) }
-                    prefs.edit().putString("presets", cur.toString()).apply(); reloadPresets(); log("presets imported")
+                    val inc = JSONObject(t); val all = presets()
+                    inc.keys().forEach { all.put(it, inc.get(it)) }
+                    prefs.edit().putString("presets", all.toString()).apply(); reloadPresets(); log("presets imported")
                 } catch (e: Exception) { log("import failed: ${e.message}") }
             }))
 
-        // manual
-        add(head("manual"))
+        // ================= tab 3: Manual =================
+        cur = pages[2]
+        add(head("exposure"))
         add(chk("manual exposure") { s.manualAe = it; cam.update() })
         add(seek("ISO", 100, 10, { "${50 + it * 31}" }) { s.iso = 50 + it * 31; cam.update() })
         add(seek("shutter 1/", 100, 50, { "${(2 * 4000.0.pow(it / 100.0)).toInt()}" }) {
             s.expNs = (1e9 / (2 * 4000.0.pow(it / 100.0))).toLong(); cam.update()
         })
         add(seek("EV", 20, 10, { "${it - 10}" }) { s.ev = it - 10; cam.update() })
+        add(head("focus / white balance"))
         add(chk("manual focus") { s.manualAf = it; cam.update() })
         add(seek("focus (0=far)", 100, 0, { "$it%" }) { s.focus = it / 100f; cam.update() })
         val awbNames = listOf("auto", "incandescent", "fluorescent", "daylight", "cloudy")
         val awbVals = listOf(CaptureRequest.CONTROL_AWB_MODE_AUTO, CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT,
             CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT, CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT, CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT)
         add(spin(awbNames) { s.awb = awbVals[it]; cam.update() })
-
-        // video
-        add(head("video"))
-        sizeSpin = spin(listOf("-")) { i -> sizeList.getOrNull(i)?.let { s.vw = it.width; s.vh = it.height; if (s.video) cam.restart() } }
-        add(sizeSpin)
-        add(row(spin(listOf("24 fps", "30 fps", "60 fps"), 1) { s.fps = intArrayOf(24, 30, 60)[it]; if (s.video) cam.restart() },
-            spin(listOf("H.264", "HEVC")) { s.hevc = it == 1; if (s.video) cam.restart() }))
-        add(spin(listOf("8 Mbps", "20 Mbps", "50 Mbps", "100 Mbps"), 1) { s.mbps = intArrayOf(8, 20, 50, 100)[it]; if (s.video) cam.restart() })
-
-        // photo / misc
-        add(head("photo / misc"))
-        add(chk("RAW (DNG) + JPEG") { s.raw = it; if (!s.video) cam.restart() })
-        add(row(spin(listOf("no timer", "3 s", "10 s")) { timerIdx = it }, spin(listOf("single", "burst 5", "burst 10")) { burstIdx = it }))
-        add(row(chk("grid") { ov.grid = it; ov.invalidate() }, chk("level") { ov.level = it; ov.invalidate() }, chk("hist") { ov.hist = it; ov.invalidate() }))
-        add(row(chk("shutter sound") { s.sound = it }, chk("geotag") { s.geo = it }))
-
-        add(head("tools"))
-        add(row(btn("Device info") { dialog("Cameras", cam.info()) },
-            btn("EIS log") { dialog("EIS log + files in " + getExternalFilesDir(null)?.path, prefs.getString("eislog", "(empty)")!!) }))
     }
 
     // ---------- level + histogram ----------
