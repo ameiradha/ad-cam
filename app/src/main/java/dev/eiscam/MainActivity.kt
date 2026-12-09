@@ -238,7 +238,7 @@ class MainActivity : Activity() {
         bar.addView(lr)
         modeSpin = spin(listOf("Photo", "Video", "Steady Pro")) { i ->
             if (i == 2) cam.applySteady()
-            else { s.video = i == 1; shutter.text = if (s.video) "● REC" else "● SHOOT"; cam.restart() }
+            else { s.physId = null; s.video = i == 1; shutter.text = if (s.video) "● REC" else "● SHOOT"; cam.restart() }
         }
         bar.addView(row(modeSpin, shutter))
 
@@ -258,6 +258,7 @@ class MainActivity : Activity() {
         mbpsSpin = spin(listOf("8 Mbps", "20 Mbps", "50 Mbps", "100 Mbps"), 1) { s.mbps = intArrayOf(8, 20, 50, 100)[it]; if (s.video) cam.restart() }
         add(mbpsSpin)
 
+        add(chk("Steady Pro: lock physical lens", true) { s.lockPhys = it })
         add(head("photo / misc"))
         add(chk("RAW (DNG) + JPEG") { s.raw = it; if (!s.video) cam.restart() })
         add(row(spin(listOf("no timer", "3 s", "10 s")) { timerIdx = it }, spin(listOf("single", "burst 5", "burst 10")) { burstIdx = it }))

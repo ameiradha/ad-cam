@@ -46,6 +46,7 @@ class S {
     var raw = false
     var tag = ""; var tagType = "int"; var hex = true; var eisId: String? = null
     var sound = false; var geo = false
+    var physId: String? = null; var lockPhys = true
 }
 
 data class Lens(val ratio: Float, val id: String, val zoom: Float)
@@ -199,11 +200,11 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         st.setDefaultBufferSize(ps.width, ps.height)
         ui.post { onSize?.invoke(ps.width, ps.height) }
         prev = Surface(st)
-        val outs = arrayListOf(OutputConfiguration(prev!!))
+        val outs = arrayListOf(oc(prev!!))
         try {
             if (s.video) {
                 prepareRecorder()
-                outs.add(OutputConfiguration(rec!!.surface))
+                outs.add(oc(rec!!.surface))
             } else {
                 val map = c.get(CC.SCALER_STREAM_CONFIGURATION_MAP)!!
                 val js = map.getOutputSizes(ImageFormat.JPEG).maxByOrNull { it.width * it.height }!!
@@ -225,12 +226,22 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             val sc = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, exec,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(x: CameraCaptureSession) { ss = x; refresh(); cb?.invoke(true) }
-                    override fun onConfigureFailed(x: CameraCaptureSession) { log("session configure FAILED"); cb?.invoke(false) }
+                    override fun onConfigureFailed(x: CameraCaptureSession) {
+                        if (s.physId != null) { log("physical lens ${s.physId} rejected, falling back to logical zoom"); s.physId = null; startSession(cb) }
+                        else { log("session configure FAILED"); cb?.invoke(false) }
+                    }
                 })
             sc.sessionParameters = req(d).build()
             d.createCaptureSession(sc)
-        } catch (e: Exception) { log("session: ${e.message}"); cb?.invoke(false) }
+        } catch (e: Exception) {
+            if (s.physId != null) { log("physical lens ${s.physId} error: ${e.message}; falling back"); s.physId = null; startSession(cb) }
+            else { log("session: ${e.message}"); cb?.invoke(false) }
+        }
     }
+
+    private fun oc(sf: Surface) = OutputConfiguration(sf).also { o -> s.physId?.let { o.setPhysicalCameraId(it) } }
+
+    private fun safeEquiv(id: String) = try { equiv(id) } catch (e: Exception) { 0f }
 
     private fun req(d: CameraDevice, still: Boolean = false): CR.Builder {
         val b = d.createCaptureRequest(when {
@@ -367,9 +378,16 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         if (s.stab == 0) s.stab = 1
         log("Steady Pro: ultrawide cam ${l.id} ${pick.width}x${pick.height} @${s.fps}fps" +
             (if (pick.height != 1440) " (2K not offered)" else "") + (if (s.fps < 60) " (60fps not offered)" else ""))
+        s.physId = null
+        if (s.lockPhys) {
+            val phys = try { cc(l.id).physicalCameraIds.toList() } catch (e: Exception) { emptyList() }
+            val widest = phys.filter { safeEquiv(it) > 0f }.minByOrNull { safeEquiv(it) }
+            if (widest != null) { s.physId = widest; log("Steady Pro: locking physical lens $widest (physical IDs $phys)") }
+            else log("Steady Pro: could not read physical lenses, using logical zoom")
+        }
         val f = s.fps; val is2k = pick.height == 1440
         ui.post { onSteady?.invoke(f, is2k) }
-        if (l.id == s.camId) { zoomTo(l.zoom); startSession() } else selectLens(l)
+        if (l.id == s.camId) { zoomTo(l.zoom); startSession() } else selectLens(l, true)
     }
 
     // ---------- zoom / lens ----------
@@ -385,9 +403,13 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         })
     }
 
-    fun selectLens(l: Lens) {
-        if (l.id == s.camId) { zoomTo(l.zoom); return }
+    fun selectLens(l: Lens, keepPhys: Boolean = false) {
+        if (l.id == s.camId) {
+            if (!keepPhys && s.physId != null) h.post { s.physId = null; startSession() }
+            zoomTo(l.zoom); return
+        }
         if (recording) { log("stop recording before switching physical camera"); return }
+        if (!keepPhys) s.physId = null
         ui.post {
             tv.animate().alpha(0f).setDuration(150).withEndAction {
                 h.post {
