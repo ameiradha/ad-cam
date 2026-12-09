@@ -57,7 +57,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
 
     private var dev: CameraDevice? = null
     private var ss: CameraCaptureSession? = null
-    private var ch: CameraCharacteristics? = null
+    private var ch: CC? = null
     private var prev: Surface? = null
     private var jpg: ImageReader? = null
     private var rawR: ImageReader? = null
@@ -68,7 +68,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
     private var counter = 0
     private val dir get() = act.getExternalFilesDir(null)!!
     private val stillCb = object : CameraCaptureSession.CaptureCallback() {
-        override fun onCaptureCompleted(sess: CameraCaptureSession, r: CaptureRequest, t: TotalCaptureResult) {
+        override fun onCaptureCompleted(sess: CameraCaptureSession, r: CR, t: TotalCaptureResult) {
             if (rawR != null) { rawRes.add(t); pairDng() }
         }
     }
