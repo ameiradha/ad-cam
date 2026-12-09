@@ -347,6 +347,31 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         next()
     }
 
+    // ---------- Steady Pro: ultrawide + 2K 60fps ----------
+    var onSteady: ((Int, Boolean) -> Unit)? = null
+
+    fun applySteady() = h.post {
+        val l = lenses.firstOrNull { it.ratio == 0.6f }
+        if (l == null) { log("Steady Pro: no ultrawide (0.6x) lens found"); return@post }
+        if (recording) { log("Steady Pro: stop recording first"); return@post }
+        val map = cc(l.id).get(CC.SCALER_STREAM_CONFIGURATION_MAP)!!
+        val avail = map.getOutputSizes(MediaRecorder::class.java)
+        val pick = listOf(Size(2560, 1440), Size(1920, 1080))
+            .firstOrNull { p -> avail?.any { it.width == p.width && it.height == p.height } == true }
+        if (pick == null) { log("Steady Pro: no 2K/1080p video size on ultrawide"); return@post }
+        val minDur = map.getOutputMinFrameDuration(MediaRecorder::class.java, pick)
+        val maxFps = if (minDur > 0) (1_000_000_000.0 / minDur).toInt() else 30
+        s.video = true; s.vw = pick.width; s.vh = pick.height
+        s.fps = if (maxFps >= 58) 60 else 30
+        s.mbps = 50
+        if (s.stab == 0) s.stab = 1
+        log("Steady Pro: ultrawide cam ${l.id} ${pick.width}x${pick.height} @${s.fps}fps" +
+            (if (pick.height != 1440) " (2K not offered)" else "") + (if (s.fps < 60) " (60fps not offered)" else ""))
+        val f = s.fps; val is2k = pick.height == 1440
+        ui.post { onSteady?.invoke(f, is2k) }
+        if (l.id == s.camId) { zoomTo(l.zoom); startSession() } else selectLens(l)
+    }
+
     // ---------- zoom / lens ----------
     fun zoomTo(z: Float, ms: Long = 350) = h.post {
         val from = s.zoom; val t0 = SystemClock.uptimeMillis()

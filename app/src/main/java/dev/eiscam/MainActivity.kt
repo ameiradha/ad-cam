@@ -35,6 +35,10 @@ class MainActivity : Activity() {
     private lateinit var pages: List<LinearLayout>
     private lateinit var sizeSpin: Spinner
     private lateinit var nrSpin: Spinner
+    private lateinit var modeSpin: Spinner
+    private lateinit var stabSpin: Spinner
+    private lateinit var fpsSpin: Spinner
+    private lateinit var mbpsSpin: Spinner
     private lateinit var idSpin: Spinner
     private lateinit var presetSpin: Spinner
     private lateinit var tagE: EditText
@@ -169,6 +173,14 @@ class MainActivity : Activity() {
             tv.ar = ar; ov.ar = ar; tv.requestLayout(); ov.requestLayout()
         }
         cam.onLenses = { onLensesReady() }
+        cam.onSteady = { fps, is2k ->
+            fpsSpin.setSelection(if (fps == 60) 2 else 1, false)
+            mbpsSpin.setSelection(2, false)
+            stabSpin.setSelection(cam.s.stab, false)
+            val idx = sizeList.indexOfFirst { it.height == (if (is2k) 1440 else 1080) }
+            if (idx >= 0) sizeSpin.setSelection(idx, false)
+            shutter.text = "● REC"
+        }
         buildPanel()
         tv.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) { surfOk = true; maybeStart() }
@@ -224,23 +236,27 @@ class MainActivity : Activity() {
             lr.addView(bt, LinearLayout.LayoutParams(0, -2, 1f))
         }
         bar.addView(lr)
-        bar.addView(row(spin(listOf("Photo", "Video")) { i ->
-            s.video = i == 1; shutter.text = if (s.video) "● REC" else "● SHOOT"; cam.restart()
-        }, shutter))
+        modeSpin = spin(listOf("Photo", "Video", "Steady Pro")) { i ->
+            if (i == 2) cam.applySteady()
+            else { s.video = i == 1; shutter.text = if (s.video) "● REC" else "● SHOOT"; cam.restart() }
+        }
+        bar.addView(row(modeSpin, shutter))
 
         // ================= tab 1: Kamera =================
         cur = pages[0]
         add(head("stabilization / noise"))
-        add(spin(listOf("No stabilization", "EIS only", "OIS + EIS"), 1) { s.stab = it; cam.update() })
+        stabSpin = spin(listOf("No stabilization", "EIS only", "OIS + EIS"), 1) { s.stab = it; cam.update() }
+        add(stabSpin)
         nrSpin = spin(listOf("default")) { i -> s.nr = if (i == 0) -1 else nrList.getOrElse(i - 1) { -1 }; cam.update() }
         add(nrSpin)
 
         add(head("video"))
         sizeSpin = spin(listOf("-")) { i -> sizeList.getOrNull(i)?.let { s.vw = it.width; s.vh = it.height; if (s.video) cam.restart() } }
         add(sizeSpin)
-        add(row(spin(listOf("24 fps", "30 fps", "60 fps"), 1) { s.fps = intArrayOf(24, 30, 60)[it]; if (s.video) cam.restart() },
-            spin(listOf("H.264", "HEVC")) { s.hevc = it == 1; if (s.video) cam.restart() }))
-        add(spin(listOf("8 Mbps", "20 Mbps", "50 Mbps", "100 Mbps"), 1) { s.mbps = intArrayOf(8, 20, 50, 100)[it]; if (s.video) cam.restart() })
+        fpsSpin = spin(listOf("24 fps", "30 fps", "60 fps"), 1) { s.fps = intArrayOf(24, 30, 60)[it]; if (s.video) cam.restart() }
+        add(row(fpsSpin, spin(listOf("H.264", "HEVC")) { s.hevc = it == 1; if (s.video) cam.restart() }))
+        mbpsSpin = spin(listOf("8 Mbps", "20 Mbps", "50 Mbps", "100 Mbps"), 1) { s.mbps = intArrayOf(8, 20, 50, 100)[it]; if (s.video) cam.restart() }
+        add(mbpsSpin)
 
         add(head("photo / misc"))
         add(chk("RAW (DNG) + JPEG") { s.raw = it; if (!s.video) cam.restart() })
