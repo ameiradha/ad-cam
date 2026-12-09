@@ -268,8 +268,10 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             b.set(CR.CONTROL_AE_MODE, CR.CONTROL_AE_MODE_ON)
             b.set(CR.CONTROL_AE_EXPOSURE_COMPENSATION, c.get(CC.CONTROL_AE_COMPENSATION_RANGE)?.let { s.ev.coerceIn(it.lower, it.upper) } ?: 0)
             if (s.video) {
-                val r = Range(s.fps, s.fps)
-                if (c.get(CC.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.contains(r) == true) b.set(CR.CONTROL_AE_TARGET_FPS_RANGE, r)
+                val ranges: Array<Range<Int>>? = c.get(CC.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                if (ranges != null && ranges.any { it.lower == s.fps && it.upper == s.fps }) {
+                    b.set(CR.CONTROL_AE_TARGET_FPS_RANGE, Range<Int>(s.fps, s.fps))
+                }
             }
         }
         if (s.manualAf) {
@@ -323,7 +325,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
     fun probe(ids: List<String>, clips: Boolean, done: () -> Unit) = h.post {
         val q = ArrayDeque(ids)
         fun next() {
-            val id = q.removeFirstOrNull() ?: run { ui.post(done); return }
+            val id = q.removeFirstOrNull() ?: run { ui.post { done() }; return }
             s.eisId = id
             startSession { ok ->
                 if (!ok) { note(id, "session FAILED"); next() }
@@ -393,13 +395,25 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         } catch (e: Exception) { log("shoot: ${e.message} (photo mode only)") }
     }
 
+    private fun dms(v: Double): String {
+        val a = abs(v); val d = a.toInt(); val mf = (a - d) * 60; val m = mf.toInt(); val sec = (mf - m) * 60
+        return "$d/1,$m/1,${(sec * 1000).toInt()}/1000"
+    }
+
     private fun saveJpeg(r: ImageReader) {
         val img = r.acquireNextImage() ?: return
         val buf = img.planes[0].buffer
         val bytes = ByteArray(buf.remaining()); buf.get(bytes); img.close()
         val f = File(dir, "IMG_${now()}${tagSuffix()}.jpg"); f.writeBytes(bytes)
         if (s.geo) lastLoc()?.let {
-            try { ExifInterface(f.path).apply { setLatLong(it.latitude, it.longitude); saveAttributes() } } catch (_: Exception) {}
+            try {
+                val ex = ExifInterface(f.path)
+                ex.setAttribute(ExifInterface.TAG_GPS_LATITUDE, dms(it.latitude))
+                ex.setAttribute(ExifInterface.TAG_GPS_LATITUDE_REF, if (it.latitude >= 0) "N" else "S")
+                ex.setAttribute(ExifInterface.TAG_GPS_LONGITUDE, dms(it.longitude))
+                ex.setAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF, if (it.longitude >= 0) "E" else "W")
+                ex.saveAttributes()
+            } catch (_: Exception) {}
         }
         log("saved ${f.name}")
     }
