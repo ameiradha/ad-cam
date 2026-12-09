@@ -239,7 +239,7 @@ class MainActivity : Activity() {
 
         add(head("tools"))
         add(row(btn("Device info") { dialog("Cameras", cam.info()) },
-            btn("EIS log") { dialog("EIS log + files in " + getExternalFilesDir(null)?.path, prefs.getString("eislog", "(empty)")!!) }))
+            btn("EIS log") { dialog("EIS log (media: Pictures/EisCam, Movies/EisCam)", prefs.getString("eislog", "(empty)")!!) }))
 
         // ================= tab 2: EIS =================
         cur = pages[1]

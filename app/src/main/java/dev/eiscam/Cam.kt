@@ -2,6 +2,7 @@ package dev.eiscam
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.ImageFormat
 import android.graphics.Rect
@@ -16,10 +17,13 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.MediaActionSound
 import android.media.MediaRecorder
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.util.Range
 import android.util.Size
 import android.view.Surface
@@ -395,6 +399,26 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         } catch (e: Exception) { log("shoot: ${e.message} (photo mode only)") }
     }
 
+    private fun publish(f: File, mime: String) {
+        if (Build.VERSION.SDK_INT < 29) { log("saved ${f.name} (app folder only on Android 9)"); return }
+        try {
+            val video = mime.startsWith("video")
+            val col = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val v = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, (if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/EisCam")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val r = act.contentResolver
+            val uri = r.insert(col, v) ?: throw Exception("insert failed")
+            r.openOutputStream(uri)!!.use { o -> f.inputStream().use { it.copyTo(o) } }
+            v.clear(); v.put(MediaStore.MediaColumns.IS_PENDING, 0); r.update(uri, v, null, null)
+            f.delete()
+            log("gallery: ${f.name}")
+        } catch (e: Exception) { log("gallery save failed (${f.name}): ${e.message}") }
+    }
+
     private fun dms(v: Double): String {
         val a = abs(v); val d = a.toInt(); val mf = (a - d) * 60; val m = mf.toInt(); val sec = (mf - m) * 60
         return "$d/1,$m/1,${(sec * 1000).toInt()}/1000"
@@ -415,7 +439,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
                 ex.saveAttributes()
             } catch (_: Exception) {}
         }
-        log("saved ${f.name}")
+        publish(f, "image/jpeg")
     }
 
     private fun pairDng() {
@@ -425,7 +449,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
                 val f = File(dir, "RAW_${now()}.dng")
                 val dc = DngCreator(ch!!, res)
                 f.outputStream().use { dc.writeImage(it, img) }
-                dc.close(); log("saved ${f.name}")
+                dc.close(); publish(f, "image/x-adobe-dng")
             } catch (e: Exception) { log("dng: ${e.message}") } finally { img.close() }
         }
     }
@@ -456,8 +480,10 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             try { r.start(); recording = true; log("REC ${recFile?.name}") } catch (e: Exception) { log("rec start: ${e.message}") }
         } else {
             recording = false
-            try { ss?.stopRepeating(); ss?.abortCaptures(); r.stop() } catch (e: Exception) { log("rec stop: ${e.message}") }
-            log("saved ${recFile?.name}")
+            val f = recFile
+            var ok = false
+            try { ss?.stopRepeating(); ss?.abortCaptures(); r.stop(); ok = true } catch (e: Exception) { log("rec stop: ${e.message}") }
+            if (ok && f != null) publish(f, "video/mp4")
             startSession()
         }
     }
