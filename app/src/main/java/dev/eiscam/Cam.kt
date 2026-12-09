@@ -326,18 +326,20 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         prefs.edit().putString("eislog", (old + line).joinToString("\n")).apply()
     }
 
-    fun probe(ids: List<String>, clips: Boolean, done: () -> Unit) = h.post {
-        val q = ArrayDeque(ids)
+    fun probe(ids: List<String?>, clips: Boolean, done: () -> Unit) = h.post {
+        val q = ArrayDeque(ids.indices.toList())
         fun next() {
-            val id = q.removeFirstOrNull() ?: run { ui.post { done() }; return }
+            val idx = q.removeFirstOrNull() ?: run { ui.post { done() }; return }
+            val id = ids[idx]
+            val label = id ?: "auto"
             s.eisId = id
             startSession { ok ->
-                if (!ok) { note(id, "session FAILED"); next() }
+                if (!ok) { note(label, "session FAILED"); next() }
                 else {
-                    note(id, "session ok" + if (clips && s.video) " (clip ${recFile?.name})" else "")
+                    note(label, "session ok" + if (clips && s.video) " (clip ${recFile?.name})" else "")
                     if (clips && s.video) {
                         toggleRecord()
-                        h.postDelayed({ toggleRecord(); h.postDelayed({ next() }, 1800) }, 4000)
+                        h.postDelayed({ toggleRecord(); h.postDelayed({ next() }, 2500) }, 4000)
                     } else h.postDelayed({ next() }, 1500)
                 }
             }

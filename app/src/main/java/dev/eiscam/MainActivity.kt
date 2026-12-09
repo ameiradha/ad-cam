@@ -48,6 +48,10 @@ class MainActivity : Activity() {
     private var permOk = false; private var surfOk = false; private var started = false
     private var timerIdx = 0; private var burstIdx = 0
     private var nrList = listOf<Int>(); private var sizeList = listOf<android.util.Size>()
+    private var sizeLabels = listOf<String>()
+    private val builtIn = listOf("Std (0x0)" to "0x0", "0x8354 (Tran)" to "0x8354", "0x8004" to "0x8004",
+        "0x8021" to "0x8021", "0x8008" to "0x8008", "0x8028" to "0x8028", "0x800B" to "0x800B")
+    private var idItems: List<Pair<String, String?>> = listOf("Auto" to null)
 
     // ---------- small UI helpers ----------
     private fun btn(t: String, f: () -> Unit) = Button(this).apply {
@@ -99,7 +103,9 @@ class MainActivity : Activity() {
     private fun ids() = idsE.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }
     private fun syncEis() { cam.s.tag = tagE.text.toString().trim() }
     private fun reloadIds() {
-        setItems(idSpin, listOf("(no ID)") + ids())
+        idItems = listOf<Pair<String, String?>>("Auto" to null) + builtIn.map { Pair(it.first, it.second as String?) } +
+            ids().map { Pair("Custom $it", it as String?) }
+        setItems(idSpin, idItems.map { it.first })
     }
     private fun presets() = JSONObject(prefs.getString("presets", "{}")!!)
     private fun reloadPresets() = setItems(presetSpin, presets().keys().asSequence().toList())
@@ -192,8 +198,13 @@ class MainActivity : Activity() {
     private fun onLensesReady() {
         lensBtns.forEach { (r, bt) -> bt.isEnabled = cam.lenses.any { it.ratio == r } }
         val id = (cam.lenses.firstOrNull { it.ratio == 1f } ?: cam.lenses.firstOrNull())?.id ?: return
-        sizeList = cam.videoSizes(id)
-        setItems(sizeSpin, sizeList.map { "${it.width}x${it.height}" })
+        val all = cam.videoSizes(id)
+        val tiers = listOf("720p" to (1280 to 720), "1080p" to (1920 to 1080), "2K" to (2560 to 1440), "4K" to (3840 to 2160))
+        val picked = tiers.filter { t -> all.any { it.width == t.second.first && it.height == t.second.second } }
+        sizeList = picked.map { android.util.Size(it.second.first, it.second.second) }
+        sizeLabels = picked.map { it.first }
+        if (sizeList.isEmpty()) { sizeList = all.take(4); sizeLabels = sizeList.map { "${it.width}x${it.height}" } }
+        setItems(sizeSpin, sizeLabels)
         val i = sizeList.indexOfFirst { it.width == 1920 && it.height == 1080 }.coerceAtLeast(0)
         sizeSpin.setSelection(i, false)
         sizeList.getOrNull(i)?.let { cam.s.vw = it.width; cam.s.vh = it.height }
@@ -248,19 +259,22 @@ class MainActivity : Activity() {
         add(tagE)
         add(row(spin(listOf("int", "byte", "int[]")) { s.tagType = listOf("int", "byte", "int[]")[it] },
             chk("hex", true) { s.hex = it }))
-        idsE = EditText(this).apply { hint = "IDs, comma separated (e.g. 0x1A, FF, 2B)"; textSize = 12f; minLines = 2; setText(prefs.getString("ids", "")) }
+        idsE = EditText(this).apply { hint = "Custom IDs, comma separated (e.g. 0x1A, FF)"; textSize = 12f; minLines = 2; setText(prefs.getString("ids", "")) }
         add(idsE)
-        idSpin = spin(listOf("(no ID)")) { i ->
-            syncEis(); s.eisId = if (i == 0) null else ids().getOrNull(i - 1); cam.restart()
+        idSpin = spin(listOf("Auto")) { i ->
+            syncEis(); s.eisId = idItems.getOrNull(i)?.second; cam.restart()
         }
-        add(row(btn("Parse IDs") { reloadIds() }, idSpin))
+        add(row(btn("Update list") { reloadIds() }, idSpin))
+        reloadIds()
         clipChk = chk("record 4s clip per ID (Video mode)", false) {}
         add(clipChk)
         add(row(btn("Test all IDs") {
-            syncEis(); val l = ids()
-            if (l.isEmpty()) log("no IDs") else cam.probe(l, clipChk.isChecked) { log("probe finished") }
+            syncEis()
+            if (tagE.text.isBlank()) { log("enter vendor tag name first"); return@btn }
+            val list = listOf<String?>(null) + builtIn.map { it.second as String? } + ids()
+            cam.probe(list, clipChk.isChecked) { log("probe finished") }
         }, btn("Apply tag") { syncEis(); cam.restart() }))
-        add(row(btn("Mark ✓ stable") { cam.note(cam.s.eisId ?: "-", "STABLE") }, btn("Mark ✗ not") { cam.note(cam.s.eisId ?: "-", "NOT stable") }))
+        add(row(btn("Mark ✓ stable") { cam.note(cam.s.eisId ?: "auto", "STABLE") }, btn("Mark ✗ not") { cam.note(cam.s.eisId ?: "auto", "NOT stable") }))
 
         add(head("presets"))
         nameE = EditText(this).apply { hint = "preset name (e.g. brand)"; textSize = 12f; setSingleLine() }
