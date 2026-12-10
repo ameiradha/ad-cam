@@ -36,7 +36,6 @@ class MainActivity : Activity() {
     private lateinit var sizeSpin: Spinner
     private lateinit var nrSpin: Spinner
     private lateinit var modeSpin: Spinner
-    private lateinit var stabSpin: Spinner
     private lateinit var fpsSpin: Spinner
     private lateinit var mbpsSpin: Spinner
     private lateinit var idSpin: Spinner
@@ -44,6 +43,7 @@ class MainActivity : Activity() {
     private lateinit var tagE: EditText
     private lateinit var idsE: EditText
     private lateinit var nameE: EditText
+    private lateinit var extraE: EditText
     private lateinit var clipChk: CheckBox
     private val ui = Handler(Looper.getMainLooper())
     private val lines = ArrayDeque<String>()
@@ -105,7 +105,21 @@ class MainActivity : Activity() {
 
     // ---------- EIS helpers ----------
     private fun ids() = idsE.text.toString().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    private val defaultKeys = """com.mediatek.eisfeature.eismode=1
+com.mediatek.eisfeature.previeweis=1
+com.xiaomi.capabilities.videoStabilization.previewSupported=1
+com.xiaomi.capabilities.videoStabilization.quality=1
+com.xiaomi.capabilities.videoStabilization.endOfStreamType=1
+com.xiaomi.capabilities.videoStabilization.dynamicFpsSupported=1
+com.xiaomi.capabilities.videoStabilization.isZoomEISPipSupported=1
+xiaomi.electronic.image.stabilization.crop.factor="""
     private fun syncEis() { cam.s.tag = tagE.text.toString().trim() }
+    private fun syncExtra() {
+        cam.extraKeys = extraE.text.lines().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+            .map { it.substringBefore("=").trim() to it.substringAfter("=").trim() }
+            .filter { it.second.isNotEmpty() }
+    }
     private fun reloadIds() {
         idItems = listOf<Pair<String, String?>>("Auto" to null) + builtIn.map { Pair(it.first, it.second as String?) } +
             ids().map { Pair("Custom $it", it as String?) }
@@ -176,7 +190,6 @@ class MainActivity : Activity() {
         cam.onSteady = { fps, is2k ->
             fpsSpin.setSelection(if (fps == 60) 2 else 1, false)
             mbpsSpin.setSelection(2, false)
-            stabSpin.setSelection(cam.s.stab, false)
             val idx = sizeList.indexOfFirst { it.height == (if (is2k) 1440 else 1080) }
             if (idx >= 0) sizeSpin.setSelection(idx, false)
             shutter.text = "● REC"
@@ -200,11 +213,11 @@ class MainActivity : Activity() {
         maybeStart()
     }
 
-    private fun maybeStart() { if (permOk && surfOk && !started) { started = true; syncEis(); cam.start() } }
+    private fun maybeStart() { if (permOk && surfOk && !started) { started = true; syncEis(); syncExtra(); cam.start() } }
     override fun onResume() { super.onResume(); if (tv.isAvailable) { surfOk = true; maybeStart() } }
     override fun onPause() {
         super.onPause(); cam.close(); started = false
-        prefs.edit().putString("tag", tagE.text.toString()).putString("ids", idsE.text.toString()).apply()
+        prefs.edit().putString("tag", tagE.text.toString()).putString("ids", idsE.text.toString()).putString("extra", extraE.text.toString()).apply()
     }
 
     private fun onLensesReady() {
@@ -245,8 +258,7 @@ class MainActivity : Activity() {
         // ================= tab 1: Kamera =================
         cur = pages[0]
         add(head("stabilization / noise"))
-        stabSpin = spin(listOf("No stabilization", "EIS only", "OIS + EIS"), 1) { s.stab = it; cam.update() }
-        add(stabSpin)
+        add(TextView(this).apply { text = "EIS always ON · OIS always OFF (forced)"; textSize = 12f; setTextColor(Color.GREEN) })
         nrSpin = spin(listOf("default")) { i -> s.nr = if (i == 0) -1 else nrList.getOrElse(i - 1) { -1 }; cam.update() }
         add(nrSpin)
 
@@ -292,6 +304,11 @@ class MainActivity : Activity() {
             cam.probe(list, clipChk.isChecked) { log("probe finished") }
         }, btn("Apply tag") { syncEis(); cam.restart() }))
         add(row(btn("Mark ✓ stable") { cam.note(cam.s.eisId ?: "auto", "STABLE") }, btn("Mark ✗ not") { cam.note(cam.s.eisId ?: "auto", "NOT stable") }))
+
+        add(head("always-on vendor keys (name=value, empty value = skipped)"))
+        extraE = EditText(this).apply { textSize = 10f; minLines = 6; setText(prefs.getString("extra", defaultKeys)) }
+        add(extraE)
+        add(btn("Apply keys") { syncExtra(); cam.restart() })
 
         add(head("presets"))
         nameE = EditText(this).apply { hint = "preset name (e.g. brand)"; textSize = 12f; setSingleLine() }

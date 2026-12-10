@@ -267,10 +267,9 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         val c = ch ?: return
         val vs = c.get(CC.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
         val os = c.get(CC.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-        b.set(CR.CONTROL_VIDEO_STABILIZATION_MODE,
-            if (s.stab >= 1 && vs?.contains(CR.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) CR.CONTROL_VIDEO_STABILIZATION_MODE_ON else CR.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-        b.set(CR.LENS_OPTICAL_STABILIZATION_MODE,
-            if (s.stab == 2 && os?.contains(CR.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) CR.LENS_OPTICAL_STABILIZATION_MODE_ON else CR.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+        // EIS: always ON (when the camera lists it). OIS: always OFF.
+        if (vs?.contains(CR.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) b.set(CR.CONTROL_VIDEO_STABILIZATION_MODE, CR.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+        if (os?.contains(CR.LENS_OPTICAL_STABILIZATION_MODE_OFF) == true) b.set(CR.LENS_OPTICAL_STABILIZATION_MODE, CR.LENS_OPTICAL_STABILIZATION_MODE_OFF)
         if (s.nr >= 0) b.set(CR.NOISE_REDUCTION_MODE, s.nr)
 
         if (s.manualAe) {
@@ -297,6 +296,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         }
         b.set(CR.CONTROL_AWB_MODE, s.awb)
         zoom(b, c, s.zoom)
+        applyExtra(b)
         vendor(b)
     }
 
@@ -308,6 +308,42 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             val w = (a.width() / z).toInt(); val hh = (a.height() / z).toInt()
             b.set(CR.SCALER_CROP_REGION, Rect(a.centerX() - w / 2, a.centerY() - hh / 2, a.centerX() + w / 2, a.centerY() + hh / 2))
         }
+    }
+
+    // ---------- always-on vendor keys (name=value), type auto-detected ----------
+    @Volatile var extraKeys: List<Pair<String, String>> = emptyList()
+    private val keyIdx = HashMap<String, Int>()
+    private val warned = HashSet<String>()
+
+    private fun warnOnce(k: String, m: String) { if (warned.add(k)) log(m) }
+
+    private fun applyExtra(b: CR.Builder) {
+        val c = ch ?: return
+        val avail = c.availableCaptureRequestKeys.map { it.name }.toSet()
+        for ((name, v) in extraKeys) {
+            val wk = "${s.camId}/$name"
+            if (name !in avail) { warnOnce(wk, "key $name is not a request key on cam ${s.camId} (skipped)"); continue }
+            if (!setAuto(b, name, v)) warnOnce(wk, "key $name: could not set '$v' (type mismatch?)")
+        }
+    }
+
+    private fun setAuto(b: CR.Builder, name: String, v: String): Boolean {
+        val t = v.trim()
+        val d = t.toDoubleOrNull() ?: t.removePrefix("0x").toLongOrNull(16)?.toDouble() ?: return false
+        val tries = listOf<() -> Unit>(
+            { b.set(CR.Key(name, Int::class.javaObjectType), d.toInt()) },
+            { b.set(CR.Key(name, Byte::class.javaObjectType), d.toInt().toByte()) },
+            { b.set(CR.Key(name, Float::class.javaObjectType), d.toFloat()) },
+            { b.set(CR.Key(name, IntArray::class.java), intArrayOf(d.toInt())) },
+            { b.set(CR.Key(name, ByteArray::class.java), byteArrayOf(d.toInt().toByte())) },
+            { b.set(CR.Key(name, FloatArray::class.java), floatArrayOf(d.toFloat())) }
+        )
+        val ck = "${s.camId}/$name"
+        keyIdx[ck]?.let { i -> try { tries[i](); return true } catch (_: Exception) {} }
+        for ((i, tr) in tries.withIndex()) {
+            try { tr(); keyIdx[ck] = i; return true } catch (_: Exception) {}
+        }
+        return false
     }
 
     // ---------- EIS session ID via vendor tag ----------
