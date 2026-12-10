@@ -32,6 +32,45 @@ import kotlin.math.atan2
 import kotlin.math.pow
 
 class MainActivity : Activity() {
+    private fun showEisPresetDialog() {
+        val labels = mutableListOf<String>(); val items = mutableListOf<EisPresets.Preset?>()
+        EisPresets.list.groupBy { it.category }.forEach { (cat, g) ->
+            labels.add("━━━ $cat ━━━"); items.add(null)
+            g.forEach { labels.add("${it.id} · ${it.name} · [${it.processor}]"); items.add(it) }
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Preset EIS ID (${EisPresets.list.size} pilihan)")
+            .setItems(labels.toTypedArray()) { _, i ->
+                items.getOrNull(i)?.let { p ->
+                    cam.s.eisId = p.id
+                    prefs.edit().putString("eisId", p.id).apply()
+                    val upd = updateEisEditText(p.id)
+                    android.widget.Toast.makeText(this,
+                        "EIS ${p.id} · ${p.name}" + (if (!upd) " (medan EIS manual)" else ""),
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Tutup", null).show()
+    }
+
+    private fun updateEisEditText(newId: String): Boolean {
+        val root = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return false
+        return walkForEisEdit(root, newId)
+    }
+
+    private fun walkForEisEdit(v: android.view.View?, newId: String): Boolean {
+        if (v == null) return false
+        if (v is android.widget.EditText) {
+            val h = v.hint?.toString()?.lowercase() ?: ""
+            val t = v.tag?.toString()?.lowercase() ?: ""
+            if (h.contains("eis") || t.contains("eis")) { v.setText(newId); return true }
+        }
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) if (walkForEisEdit(v.getChildAt(i), newId)) return true
+        }
+        return false
+    }
+
     private lateinit var cam: Cam
     private lateinit var tv: AspectTextureView
     private lateinit var ov: Overlay
