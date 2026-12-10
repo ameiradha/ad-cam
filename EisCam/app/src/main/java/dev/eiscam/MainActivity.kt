@@ -230,27 +230,32 @@ xiaomi.electronic.image.stabilization.crop.factor="""
     private fun installEisPresetButton() {
         if (_eisBtnInstalled) return
         try {
-            val root = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
             val btn = android.widget.Button(this).apply {
                 tag = "eisPresetBtn"
                 text = "EIS ID"
-                textSize = 12f
-                setPadding(28, 20, 28, 20)
-                setBackgroundColor(0xFF6750A4.toInt())
-                setTextColor(0xFFFFFFFF.toInt())
+                textSize = 14f
+                setPadding(40, 30, 40, 30)
+                setBackgroundColor(0xFFFFC107.toInt())
+                setTextColor(0xFF000000.toInt())
                 setOnClickListener { showEisPresetDialog() }
             }
             val lp = android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.TOP or android.view.Gravity.END
-            ).apply { setMargins(16, 120, 16, 16) }
-            root.addView(btn, lp)
+                android.view.Gravity.BOTTOM or android.view.Gravity.END
+            ).apply { setMargins(24, 24, 24, 220) }
+            addContentView(btn, lp)
             _eisBtnInstalled = true
-        } catch (e: Exception) {
-            android.util.Log.e("EisPreset", "install gagal: " + e.message)
+            android.util.Log.d("EisPreset", "install OK")
+        } catch (e: Throwable) {
+            android.util.Log.e("EisPreset", "install FAILED: " + e.message, e)
+            try {
+                android.widget.Toast.makeText(this, "EIS install error: " + e.message,
+                    android.widget.Toast.LENGTH_LONG).show()
+            } catch (_: Throwable) {}
         }
     }
+
 
     private fun showEisPresetDialog() {
         val labels = mutableListOf<String>()
@@ -277,6 +282,8 @@ xiaomi.electronic.image.stabilization.crop.factor="""
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        android.widget.Toast.makeText(this, "EIS OK (v5)", android.widget.Toast.LENGTH_SHORT).show()
+        window.decorView.postDelayed({ installEisPresetButton() }, 300L)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         tv = AspectTextureView(this); ov = Overlay(this)
         window.statusBarColor = Color.BLACK; window.navigationBarColor = Color.BLACK
