@@ -46,7 +46,7 @@ class S {
     var raw = false
     var tag = ""; var tagType = "int"; var hex = true; var eisId: String? = null
     var sound = false; var geo = false
-    var physId: String? = null; var lockPhys = true
+    var physId: String? = null; var lockPhys = true; var steadyPhys = "3"
 }
 
 data class Lens(val ratio: Float, val id: String, val zoom: Float)
@@ -75,6 +75,28 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
     private val stillCb = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(sess: CameraCaptureSession, r: CR, t: TotalCaptureResult) {
             if (rawR != null) { rawRes.add(t); pairDng() }
+        }
+    }
+
+    private var lastDiag = 0L
+    private val diagRe = Regex("eis|ois|stabil|crop", RegexOption.IGNORE_CASE)
+    private fun fmt(v: Any?): String = when (v) {
+        is IntArray -> v.toList().toString(); is ByteArray -> v.toList().toString()
+        is FloatArray -> v.toList().toString(); is Array<*> -> v.toList().toString(); else -> v.toString()
+    }
+    private val diagCb = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(sess: CameraCaptureSession, r: CR, t: TotalCaptureResult) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastDiag < 4000) return
+            lastDiag = now
+            val sb = StringBuilder("RESULT OIS=${t.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)} VS=${t.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)}")
+            for (k in t.keys) {
+                if (diagRe.containsMatchIn(k.name) && !k.name.startsWith("android.")) {
+                    @Suppress("UNCHECKED_CAST")
+                    sb.append(" ${k.name.substringAfterLast('.')}=${fmt(t.get(k as CaptureResult.Key<Any>))}")
+                }
+            }
+            log(sb.toString().take(260))
         }
     }
 
@@ -259,7 +281,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             val b = req(d)
             prev?.let { b.addTarget(it) }
             if (s.video) rec?.surface?.let { b.addTarget(it) }
-            x.setRepeatingRequest(b.build(), null, h)
+            x.setRepeatingRequest(b.build(), diagCb, h)
         } catch (e: Exception) { log("refresh: ${e.message}") }
     }
 
@@ -341,7 +363,13 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         val ck = "${s.camId}/$name"
         keyIdx[ck]?.let { i -> try { tries[i](); return true } catch (_: Exception) {} }
         for ((i, tr) in tries.withIndex()) {
-            try { tr(); keyIdx[ck] = i; return true } catch (_: Exception) {}
+            try {
+                tr(); keyIdx[ck] = i
+                warnOnce("t/$ck", "key ${name.substringAfterLast('.')} accepted as ${listOf("int", "byte", "float", "int[]", "byte[]", "float[]")[i]} = $v")
+                if ((i == 0 || i == 1 || i == 3 || i == 4) && d != d.toInt().toDouble())
+                    warnOnce("tr/$ck", "key ${name.substringAfterLast('.')} is integer-typed: '$v' truncated to ${d.toInt()}")
+                return true
+            } catch (_: Exception) {}
         }
         return false
     }
@@ -401,26 +429,31 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         val l = lenses.firstOrNull { it.ratio == 0.6f }
         if (l == null) { log("Steady Pro: no ultrawide (0.6x) lens found"); return@post }
         if (recording) { log("Steady Pro: stop recording first"); return@post }
-        val map = cc(l.id).get(CC.SCALER_STREAM_CONFIGURATION_MAP)!!
+        // 1) choose the physical lens: manual ID first, else the widest physical lens of the logical camera
+        s.physId = null
+        if (s.lockPhys) {
+            val phys = try { cc(l.id).physicalCameraIds.toList() } catch (e: Exception) { emptyList() }
+            val manual = s.steadyPhys.trim()
+            if (manual.isNotEmpty() && manual !in phys) log("Steady Pro: '$manual' is not a physical lens of cam ${l.id} $phys, auto-detecting")
+            val chosen = if (manual.isNotEmpty() && manual in phys) manual
+                else phys.filter { safeEquiv(it) > 0f }.minByOrNull { safeEquiv(it) }
+            if (chosen != null) { s.physId = chosen; log("Steady Pro: locking physical lens $chosen (physical IDs $phys)") }
+            else log("Steady Pro: could not read physical lenses, using logical zoom")
+        }
+        // 2) size/fps limits come from the physical lens when we use one
+        val chars = s.physId?.let { try { cc(it) } catch (e: Exception) { null } } ?: cc(l.id)
+        val map = chars.get(CC.SCALER_STREAM_CONFIGURATION_MAP)!!
         val avail = map.getOutputSizes(MediaRecorder::class.java)
         val pick = listOf(Size(2560, 1440), Size(1920, 1080))
             .firstOrNull { p -> avail?.any { it.width == p.width && it.height == p.height } == true }
-        if (pick == null) { log("Steady Pro: no 2K/1080p video size on ultrawide"); return@post }
+        if (pick == null) { log("Steady Pro: no 2K/1080p video size on this lens"); return@post }
         val minDur = map.getOutputMinFrameDuration(MediaRecorder::class.java, pick)
         val maxFps = if (minDur > 0) (1_000_000_000.0 / minDur).toInt() else 30
         s.video = true; s.vw = pick.width; s.vh = pick.height
         s.fps = if (maxFps >= 58) 60 else 30
         s.mbps = 50
-        if (s.stab == 0) s.stab = 1
-        log("Steady Pro: ultrawide cam ${l.id} ${pick.width}x${pick.height} @${s.fps}fps" +
+        log("Steady Pro: ${pick.width}x${pick.height} @${s.fps}fps on ${if (s.physId != null) "physical " + s.physId else "cam " + l.id}" +
             (if (pick.height != 1440) " (2K not offered)" else "") + (if (s.fps < 60) " (60fps not offered)" else ""))
-        s.physId = null
-        if (s.lockPhys) {
-            val phys = try { cc(l.id).physicalCameraIds.toList() } catch (e: Exception) { emptyList() }
-            val widest = phys.filter { safeEquiv(it) > 0f }.minByOrNull { safeEquiv(it) }
-            if (widest != null) { s.physId = widest; log("Steady Pro: locking physical lens $widest (physical IDs $phys)") }
-            else log("Steady Pro: could not read physical lenses, using logical zoom")
-        }
         val f = s.fps; val is2k = pick.height == 1440
         ui.post { onSteady?.invoke(f, is2k) }
         if (l.id == s.camId) { zoomTo(l.zoom); startSession() } else selectLens(l, true)

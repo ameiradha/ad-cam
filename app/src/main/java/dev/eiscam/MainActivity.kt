@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var idsE: EditText
     private lateinit var nameE: EditText
     private lateinit var extraE: EditText
+    private lateinit var steadyE: EditText
     private lateinit var clipChk: CheckBox
     private val ui = Handler(Looper.getMainLooper())
     private val lines = ArrayDeque<String>()
@@ -217,7 +218,7 @@ xiaomi.electronic.image.stabilization.crop.factor="""
     override fun onResume() { super.onResume(); if (tv.isAvailable) { surfOk = true; maybeStart() } }
     override fun onPause() {
         super.onPause(); cam.close(); started = false
-        prefs.edit().putString("tag", tagE.text.toString()).putString("ids", idsE.text.toString()).putString("extra", extraE.text.toString()).apply()
+        prefs.edit().putString("tag", tagE.text.toString()).putString("ids", idsE.text.toString()).putString("extra", extraE.text.toString()).putString("steadyPhys", steadyE.text.toString()).apply()
     }
 
     private fun onLensesReady() {
@@ -250,7 +251,7 @@ xiaomi.electronic.image.stabilization.crop.factor="""
         }
         bar.addView(lr)
         modeSpin = spin(listOf("Photo", "Video", "Steady Pro")) { i ->
-            if (i == 2) cam.applySteady()
+            if (i == 2) { s.steadyPhys = steadyE.text.toString().trim(); cam.applySteady() }
             else { s.physId = null; s.video = i == 1; shutter.text = if (s.video) "● REC" else "● SHOOT"; cam.restart() }
         }
         bar.addView(row(modeSpin, shutter))
@@ -271,6 +272,8 @@ xiaomi.electronic.image.stabilization.crop.factor="""
         add(mbpsSpin)
 
         add(chk("Steady Pro: lock physical lens", true) { s.lockPhys = it })
+        steadyE = EditText(this).apply { hint = "Steady Pro physical lens ID (e.g. 3)"; textSize = 12f; setSingleLine(); setText(prefs.getString("steadyPhys", "3")) }
+        add(steadyE)
         add(head("photo / misc"))
         add(chk("RAW (DNG) + JPEG") { s.raw = it; if (!s.video) cam.restart() })
         add(row(spin(listOf("no timer", "3 s", "10 s")) { timerIdx = it }, spin(listOf("single", "burst 5", "burst 10")) { burstIdx = it }))
@@ -309,6 +312,14 @@ xiaomi.electronic.image.stabilization.crop.factor="""
         extraE = EditText(this).apply { textSize = 10f; minLines = 6; setText(prefs.getString("extra", defaultKeys)) }
         add(extraE)
         add(btn("Apply keys") { syncExtra(); cam.restart() })
+        add(seek("EIS crop factor", 60, 0, { if (it == 0) "off" else String.format(java.util.Locale.US, "%.2f", 1f + it / 100f) }) { p ->
+            val key = "xiaomi.electronic.image.stabilization.crop.factor"
+            val v = if (p == 0) "" else String.format(java.util.Locale.US, "%.2f", 1f + p / 100f)
+            val ls = extraE.text.lines().toMutableList()
+            val i = ls.indexOfFirst { it.trim().startsWith(key) }
+            if (i >= 0) ls[i] = "$key=$v" else ls.add("$key=$v")
+            extraE.setText(ls.joinToString("\n")); syncExtra(); cam.update()
+        })
 
         add(head("presets"))
         nameE = EditText(this).apply { hint = "preset name (e.g. brand)"; textSize = 12f; setSingleLine() }
