@@ -32,21 +32,48 @@ import kotlin.math.atan2
 import kotlin.math.pow
 
 class MainActivity : Activity() {
+    private var _eisBtnInstalled = false
+
+    private fun installEisPresetButton() {
+        if (_eisBtnInstalled) return
+        try {
+            val root = findViewById<android.view.ViewGroup>(android.R.id.content) ?: return
+            val btn = android.widget.Button(this).apply {
+                tag = "eisPresetBtn"
+                text = "EIS ID"
+                textSize = 12f
+                setPadding(28, 20, 28, 20)
+                setBackgroundColor(0xFF6750A4.toInt())
+                setTextColor(0xFFFFFFFF.toInt())
+                setOnClickListener { showEisPresetDialog() }
+            }
+            val lp = android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP or android.view.Gravity.END
+            ).apply { setMargins(16, 120, 16, 16) }
+            root.addView(btn, lp)
+            _eisBtnInstalled = true
+        } catch (e: Exception) {
+            android.util.Log.e("EisPreset", "install gagal: " + e.message)
+        }
+    }
+
     private fun showEisPresetDialog() {
         val labels = mutableListOf<String>(); val items = mutableListOf<EisPresets.Preset?>()
         EisPresets.list.groupBy { it.category }.forEach { (cat, g) ->
-            labels.add("━━━ $cat ━━━"); items.add(null)
-            g.forEach { labels.add("${it.id} · ${it.name} · [${it.processor}]"); items.add(it) }
+            labels.add("--- " + cat + " ---"); items.add(null)
+            g.forEach { labels.add(it.id + " · " + it.name + " · [" + it.processor + "]"); items.add(it) }
         }
         android.app.AlertDialog.Builder(this)
-            .setTitle("Preset EIS ID (${EisPresets.list.size} pilihan)")
+            .setTitle("Preset EIS ID (" + EisPresets.list.size + " pilihan)")
             .setItems(labels.toTypedArray()) { _, i ->
                 items.getOrNull(i)?.let { p ->
-                    cam.s.eisId = p.id
-                    prefs.edit().putString("eisId", p.id).apply()
-                    val upd = updateEisEditText(p.id)
+                    try { cam.s.eisId = p.id } catch (_: Throwable) {}
+                    try { prefs.edit().putString("eisId", p.id).apply() } catch (_: Throwable) {}
+                    updateEisEditText(p.id)
                     android.widget.Toast.makeText(this,
-                        "EIS ${p.id} · ${p.name}" + (if (!upd) " (medan EIS manual)" else ""),
+                        "EIS " + p.id + " · " + p.name + " · " + p.processor,
                         android.widget.Toast.LENGTH_LONG).show()
                 }
             }
@@ -65,6 +92,26 @@ class MainActivity : Activity() {
             val t = v.tag?.toString()?.lowercase() ?: ""
             if (h.contains("eis") || t.contains("eis")) { v.setText(newId); return true }
         }
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) if (walkForEisEdit(v.getChildAt(i), newId)) return true
+        }
+        return false
+    }
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Preset EIS ID (${EisPresets.list.size} pilihan)")
+            .setItems(labels.toTypedArray()) { _, i ->
+                items.getOrNull(i)?.let { p ->
+                    cam.s.eisId = p.id
+                    prefs.edit().putString("eisId", p.id).apply()
+                    val upd = updateEisEditText(p.id)
+                    android.widget.Toast.makeText(this,
+                        "EIS ${p.id} · ${p.name}" + (if (!upd) " (medan EIS manual)" else ""),
+                        android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Tutup", null).show()
+    }
         if (v is android.view.ViewGroup) {
             for (i in 0 until v.childCount) if (walkForEisEdit(v.getChildAt(i), newId)) return true
         }
@@ -375,7 +422,8 @@ xiaomi.electronic.image.stabilization.crop.factor="""
             addView(modeRow, LinearLayout.LayoutParams(-1, dp(44)))
             addView(bottom, LinearLayout.LayoutParams(-1, dp(100)))
         }
-        setContentView(FrameLayout(this).apply {
+        setContentView(FrameLayout(this)
+        installEisPresetButton().apply {
             setBackgroundColor(Color.BLACK)
             addView(col, FrameLayout.LayoutParams(-1, -1))
             addView(sheet, FrameLayout.LayoutParams(-1, sheetH, Gravity.BOTTOM))
