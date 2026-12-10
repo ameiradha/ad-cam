@@ -4,8 +4,8 @@ object EisPresets {
     data class Preset(val id: String, val name: String, val processor: String, val category: String)
     val list = listOf(
         Preset("32772", "Standard EIS 30FPS", "Snapdragon (Redmi Note 9 Pro, Mi 10T Pro, Mi 8)", "Universal"),
-        Preset("61444", "Main Video Stab 60FPS / viewfinder fix", "Snapdragon (Poco X3, Poco F2 Pro, Mi 9T Pro, A52s)", "Universal"),
-        Preset("61448", "Multi-lens Photo/Video compat", "Snapdragon general", "Universal"),
+        Preset("61444", "Main Video Stab 60FPS", "Snapdragon (Poco X3, Poco F2 Pro, Mi 9T Pro, A52s)", "Universal"),
+        Preset("61448", "Multi-lens compat", "Snapdragon general", "Universal"),
         Preset("32781", "Ultrawide 1080p EIS", "MediaTek (Redmi Note 10, Oppo)", "MediaTek"),
         Preset("32783", "Mi Video EIS Pro", "MediaTek", "MediaTek"),
         Preset("32797", "Video EIS 8K", "MediaTek", "MediaTek"),

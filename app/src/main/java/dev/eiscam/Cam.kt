@@ -354,7 +354,6 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         val c = ch ?: return
         val avail = c.availableCaptureRequestKeys.map { it.name }.toSet()
         for ((name, v) in extraKeys) {
-            if (name == "com.mediatek.eisfeature.previeweis" && (!s.video || !s.previewEis)) continue
             val wk = "${s.camId}/$name"
             if (name !in avail) { warnOnce(wk, "key $name is not a request key on cam ${s.camId} (skipped)"); continue }
             if (!setAuto(b, name, v)) warnOnce(wk, "key $name: could not set '$v' (type mismatch?)")
@@ -581,7 +580,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
     // ---------- video ----------
     private fun prepareRecorder() {
         try { rec?.release() } catch (_: Exception) {}
-        val f = File(dir, "VID_${now()}${tagSuffix()}${if (s.previewEis) "_previewEis" else ""}.mp4"); recFile = f
+        val f = File(dir, "VID_${now()}${tagSuffix()}.mp4"); recFile = f
         rec = MediaRecorder().apply {
             setAudioSource(MediaRecorder.AudioSource.MIC)
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
