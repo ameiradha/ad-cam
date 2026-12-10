@@ -46,6 +46,7 @@ class S {
     var raw = false
     var tag = ""; var tagType = "int"; var hex = true; var eisId: String? = null
     var sound = false; var geo = false
+    var physId: String? = null; var lockPhys = true; var steadyPhys = "3"
 }
 
 data class Lens(val ratio: Float, val id: String, val zoom: Float)
@@ -74,6 +75,28 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
     private val stillCb = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(sess: CameraCaptureSession, r: CR, t: TotalCaptureResult) {
             if (rawR != null) { rawRes.add(t); pairDng() }
+        }
+    }
+
+    private var lastDiag = 0L
+    private val diagRe = Regex("eis|ois|stabil|crop", RegexOption.IGNORE_CASE)
+    private fun fmt(v: Any?): String = when (v) {
+        is IntArray -> v.toList().toString(); is ByteArray -> v.toList().toString()
+        is FloatArray -> v.toList().toString(); is Array<*> -> v.toList().toString(); else -> v.toString()
+    }
+    private val diagCb = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(sess: CameraCaptureSession, r: CR, t: TotalCaptureResult) {
+            val now = SystemClock.uptimeMillis()
+            if (now - lastDiag < 4000) return
+            lastDiag = now
+            val sb = StringBuilder("RESULT OIS=${t.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)} VS=${t.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)}")
+            for (k in t.keys) {
+                if (diagRe.containsMatchIn(k.name) && !k.name.startsWith("android.")) {
+                    @Suppress("UNCHECKED_CAST")
+                    sb.append(" ${k.name.substringAfterLast('.')}=${fmt(t.get(k as CaptureResult.Key<Any>))}")
+                }
+            }
+            log(sb.toString().take(260))
         }
     }
 
@@ -155,11 +178,21 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
     fun open(id: String, cb: ((Boolean) -> Unit)? = null) {
         closeAll()
         s.camId = id; ch = cc(id)
+        // give the camera service a moment to release the previous device (avoids "max cameras in use")
+        h.postDelayed({ doOpen(id, cb) }, 350)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun doOpen(id: String, cb: ((Boolean) -> Unit)?) {
         try {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) { dev = d; startSession(cb) }
                 override fun onDisconnected(d: CameraDevice) { d.close(); dev = null }
-                override fun onError(d: CameraDevice, e: Int) { d.close(); dev = null; log("camera error $e"); cb?.invoke(false) }
+                override fun onError(d: CameraDevice, e: Int) {
+                    d.close(); dev = null
+                    val nm = when (e) { 1 -> "in use"; 2 -> "max cameras in use"; 3 -> "disabled"; 4 -> "device"; 5 -> "service"; else -> "?" }
+                    log("camera error $e ($nm)"); cb?.invoke(false)
+                }
             }, h)
         } catch (e: Exception) { log("open: ${e.message}"); cb?.invoke(false) }
     }
@@ -199,11 +232,11 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         st.setDefaultBufferSize(ps.width, ps.height)
         ui.post { onSize?.invoke(ps.width, ps.height) }
         prev = Surface(st)
-        val outs = arrayListOf(OutputConfiguration(prev!!))
+        val outs = arrayListOf(oc(prev!!))
         try {
             if (s.video) {
                 prepareRecorder()
-                outs.add(OutputConfiguration(rec!!.surface))
+                outs.add(oc(rec!!.surface))
             } else {
                 val map = c.get(CC.SCALER_STREAM_CONFIGURATION_MAP)!!
                 val js = map.getOutputSizes(ImageFormat.JPEG).maxByOrNull { it.width * it.height }!!
@@ -225,12 +258,22 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             val sc = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, exec,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(x: CameraCaptureSession) { ss = x; refresh(); cb?.invoke(true) }
-                    override fun onConfigureFailed(x: CameraCaptureSession) { log("session configure FAILED"); cb?.invoke(false) }
+                    override fun onConfigureFailed(x: CameraCaptureSession) {
+                        if (s.physId != null) { log("physical lens ${s.physId} rejected, falling back to logical zoom"); s.physId = null; startSession(cb) }
+                        else { log("session configure FAILED"); cb?.invoke(false) }
+                    }
                 })
             sc.sessionParameters = req(d).build()
             d.createCaptureSession(sc)
-        } catch (e: Exception) { log("session: ${e.message}"); cb?.invoke(false) }
+        } catch (e: Exception) {
+            if (s.physId != null) { log("physical lens ${s.physId} error: ${e.message}; falling back"); s.physId = null; startSession(cb) }
+            else { log("session: ${e.message}"); cb?.invoke(false) }
+        }
     }
+
+    private fun oc(sf: Surface) = OutputConfiguration(sf).also { o -> s.physId?.let { o.setPhysicalCameraId(it) } }
+
+    private fun safeEquiv(id: String) = try { equiv(id) } catch (e: Exception) { 0f }
 
     private fun req(d: CameraDevice, still: Boolean = false): CR.Builder {
         val b = d.createCaptureRequest(when {
@@ -248,7 +291,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             val b = req(d)
             prev?.let { b.addTarget(it) }
             if (s.video) rec?.surface?.let { b.addTarget(it) }
-            x.setRepeatingRequest(b.build(), null, h)
+            x.setRepeatingRequest(b.build(), diagCb, h)
         } catch (e: Exception) { log("refresh: ${e.message}") }
     }
 
@@ -256,10 +299,9 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         val c = ch ?: return
         val vs = c.get(CC.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
         val os = c.get(CC.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
-        b.set(CR.CONTROL_VIDEO_STABILIZATION_MODE,
-            if (s.stab >= 1 && vs?.contains(CR.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) CR.CONTROL_VIDEO_STABILIZATION_MODE_ON else CR.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-        b.set(CR.LENS_OPTICAL_STABILIZATION_MODE,
-            if (s.stab == 2 && os?.contains(CR.LENS_OPTICAL_STABILIZATION_MODE_ON) == true) CR.LENS_OPTICAL_STABILIZATION_MODE_ON else CR.LENS_OPTICAL_STABILIZATION_MODE_OFF)
+        // EIS: always ON (when the camera lists it). OIS: always OFF.
+        if (vs?.contains(CR.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) b.set(CR.CONTROL_VIDEO_STABILIZATION_MODE, CR.CONTROL_VIDEO_STABILIZATION_MODE_ON)
+        if (os?.contains(CR.LENS_OPTICAL_STABILIZATION_MODE_OFF) == true) b.set(CR.LENS_OPTICAL_STABILIZATION_MODE, CR.LENS_OPTICAL_STABILIZATION_MODE_OFF)
         if (s.nr >= 0) b.set(CR.NOISE_REDUCTION_MODE, s.nr)
 
         if (s.manualAe) {
@@ -286,6 +328,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         }
         b.set(CR.CONTROL_AWB_MODE, s.awb)
         zoom(b, c, s.zoom)
+        applyExtra(b)
         vendor(b)
     }
 
@@ -297,6 +340,48 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             val w = (a.width() / z).toInt(); val hh = (a.height() / z).toInt()
             b.set(CR.SCALER_CROP_REGION, Rect(a.centerX() - w / 2, a.centerY() - hh / 2, a.centerX() + w / 2, a.centerY() + hh / 2))
         }
+    }
+
+    // ---------- always-on vendor keys (name=value), type auto-detected ----------
+    @Volatile var extraKeys: List<Pair<String, String>> = emptyList()
+    private val keyIdx = HashMap<String, Int>()
+    private val warned = HashSet<String>()
+
+    private fun warnOnce(k: String, m: String) { if (warned.add(k)) log(m) }
+
+    private fun applyExtra(b: CR.Builder) {
+        val c = ch ?: return
+        val avail = c.availableCaptureRequestKeys.map { it.name }.toSet()
+        for ((name, v) in extraKeys) {
+            val wk = "${s.camId}/$name"
+            if (name !in avail) { warnOnce(wk, "key $name is not a request key on cam ${s.camId} (skipped)"); continue }
+            if (!setAuto(b, name, v)) warnOnce(wk, "key $name: could not set '$v' (type mismatch?)")
+        }
+    }
+
+    private fun setAuto(b: CR.Builder, name: String, v: String): Boolean {
+        val t = v.trim()
+        val d = t.toDoubleOrNull() ?: t.removePrefix("0x").toLongOrNull(16)?.toDouble() ?: return false
+        val tries = listOf<() -> Unit>(
+            { b.set(CR.Key(name, Int::class.javaObjectType), d.toInt()) },
+            { b.set(CR.Key(name, Byte::class.javaObjectType), d.toInt().toByte()) },
+            { b.set(CR.Key(name, Float::class.javaObjectType), d.toFloat()) },
+            { b.set(CR.Key(name, IntArray::class.java), intArrayOf(d.toInt())) },
+            { b.set(CR.Key(name, ByteArray::class.java), byteArrayOf(d.toInt().toByte())) },
+            { b.set(CR.Key(name, FloatArray::class.java), floatArrayOf(d.toFloat())) }
+        )
+        val ck = "${s.camId}/$name"
+        keyIdx[ck]?.let { i -> try { tries[i](); return true } catch (_: Exception) {} }
+        for ((i, tr) in tries.withIndex()) {
+            try {
+                tr(); keyIdx[ck] = i
+                warnOnce("t/$ck", "key ${name.substringAfterLast('.')} accepted as ${listOf("int", "byte", "float", "int[]", "byte[]", "float[]")[i]} = $v")
+                if ((i == 0 || i == 1 || i == 3 || i == 4) && d != d.toInt().toDouble())
+                    warnOnce("tr/$ck", "key ${name.substringAfterLast('.')} is integer-typed: '$v' truncated to ${d.toInt()}")
+                return true
+            } catch (_: Exception) {}
+        }
+        return false
     }
 
     // ---------- EIS session ID via vendor tag ----------
@@ -347,6 +432,36 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         next()
     }
 
+    // ---------- Steady Pro: ultrawide + 2K 60fps ----------
+    var onSteady: ((Int, Boolean) -> Unit)? = null
+    var onSaved: ((android.net.Uri, String) -> Unit)? = null
+
+    fun applySteady() = h.post {
+        val l = lenses.firstOrNull { it.ratio == 0.6f }
+        if (l == null) { log("Steady Pro: no ultrawide (0.6x) lens found"); return@post }
+        if (recording) { log("Steady Pro: stop recording first"); return@post }
+        // 1) choose the physical lens: manual ID first, else the widest physical lens of the logical camera
+        s.physId = null
+        if (s.lockPhys) {
+            val phys = try { cc(l.id).physicalCameraIds.toList() } catch (e: Exception) { emptyList() }
+            val manual = s.steadyPhys.trim()
+            if (manual.isNotEmpty() && manual !in phys) log("Steady Pro: '$manual' is not a physical lens of cam ${l.id} $phys, auto-detecting")
+            val chosen = if (manual.isNotEmpty() && manual in phys) manual
+                else phys.filter { safeEquiv(it) > 0f }.minByOrNull { safeEquiv(it) }
+            if (chosen != null) { s.physId = chosen; log("Steady Pro: locking physical lens $chosen (physical IDs $phys)") }
+            else log("Steady Pro: could not read physical lenses, using logical zoom")
+        }
+        // 2) size/fps limits come from the physical lens when we use one
+        val chars = s.physId?.let { try { cc(it) } catch (e: Exception) { null } } ?: cc(l.id)
+        val map = chars.get(CC.SCALER_STREAM_CONFIGURATION_MAP)!!
+        val avail = map.getOutputSizes(MediaRecorder::class.java)
+        if (avail?.any { it.width == 1920 && it.height == 1080 } != true) { log("Steady Pro: 1080p not offered on this lens"); return@post }
+        s.video = true; s.vw = 1920; s.vh = 1080; s.fps = 30; s.mbps = 50
+        log("Steady Pro: 1920x1080 @30fps on ${if (s.physId != null) "physical " + s.physId else "cam " + l.id}")
+        ui.post { onSteady?.invoke(30, false) }
+        if (l.id == s.camId) { zoomTo(l.zoom); startSession() } else selectLens(l, true)
+    }
+
     // ---------- zoom / lens ----------
     fun zoomTo(z: Float, ms: Long = 350) = h.post {
         val from = s.zoom; val t0 = SystemClock.uptimeMillis()
@@ -360,9 +475,13 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         })
     }
 
-    fun selectLens(l: Lens) {
-        if (l.id == s.camId) { zoomTo(l.zoom); return }
+    fun selectLens(l: Lens, keepPhys: Boolean = false) {
+        if (l.id == s.camId) {
+            if (!keepPhys && s.physId != null) h.post { s.physId = null; startSession() }
+            zoomTo(l.zoom); return
+        }
         if (recording) { log("stop recording before switching physical camera"); return }
+        if (!keepPhys) s.physId = null
         ui.post {
             tv.animate().alpha(0f).setDuration(150).withEndAction {
                 h.post {
@@ -418,6 +537,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             v.clear(); v.put(MediaStore.MediaColumns.IS_PENDING, 0); r.update(uri, v, null, null)
             f.delete()
             log("gallery: ${f.name}")
+            ui.post { onSaved?.invoke(uri, mime) }
         } catch (e: Exception) { log("gallery save failed (${f.name}): ${e.message}") }
     }
 
