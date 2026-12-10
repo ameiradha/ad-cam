@@ -1,0 +1,51 @@
+name: Build Debug APK
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Ensure gradlew exists
+        run: |
+          if [ ! -f ./gradlew ]; then
+            VER=$(grep distributionUrl gradle/wrapper/gradle-wrapper.properties 2>/dev/null \
+                  | sed -E 's/.*gradle-([0-9.]+)-.*/\1/')
+            echo "Regenerating gradlew with Gradle ${VER:-8.7}"
+            gradle wrapper --gradle-version "${VER:-8.7}" || gradle wrapper --gradle-version 8.7
+          fi
+          chmod +x gradlew
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: List APK output
+        if: always()
+        run: find . -name "*.apk" -path "*/build/outputs/*" -exec ls -lh {} \;
+
+      - name: Upload APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eiscam-debug-apk
+          path: '**/build/outputs/apk/debug/*.apk'
+          retention-days: 14
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            **/build/reports/**
+            /home/runner/.gradle/daemon/*/daemon-*.out.log
+          retention-days: 7
