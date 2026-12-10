@@ -52,3 +52,27 @@ class Overlay(ctx: Context) : View(ctx) {
         }
     }
 }
+
+class ShutterView(ctx: Context) : View(ctx) {
+    var video = false
+    var recording = false
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    override fun drawableStateChanged() {
+        super.drawableStateChanged()
+        alpha = if (isPressed) 0.7f else 1f
+    }
+
+    override fun onDraw(cv: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val r = minOf(w, h) / 2f
+        ring.strokeWidth = r * 0.07f
+        cv.drawCircle(w / 2, h / 2, r - ring.strokeWidth / 2, ring)
+        fill.color = if (video) Color.rgb(255, 59, 48) else Color.WHITE
+        if (recording) {
+            val s = r * 0.40f
+            cv.drawRoundRect(w / 2 - s, h / 2 - s, w / 2 + s, h / 2 + s, s * 0.3f, s * 0.3f, fill)
+        } else cv.drawCircle(w / 2, h / 2, r * 0.78f, fill)
+    }
+}

@@ -178,11 +178,21 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
     fun open(id: String, cb: ((Boolean) -> Unit)? = null) {
         closeAll()
         s.camId = id; ch = cc(id)
+        // give the camera service a moment to release the previous device (avoids "max cameras in use")
+        h.postDelayed({ doOpen(id, cb) }, 350)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun doOpen(id: String, cb: ((Boolean) -> Unit)?) {
         try {
             mgr.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) { dev = d; startSession(cb) }
                 override fun onDisconnected(d: CameraDevice) { d.close(); dev = null }
-                override fun onError(d: CameraDevice, e: Int) { d.close(); dev = null; log("camera error $e"); cb?.invoke(false) }
+                override fun onError(d: CameraDevice, e: Int) {
+                    d.close(); dev = null
+                    val nm = when (e) { 1 -> "in use"; 2 -> "max cameras in use"; 3 -> "disabled"; 4 -> "device"; 5 -> "service"; else -> "?" }
+                    log("camera error $e ($nm)"); cb?.invoke(false)
+                }
             }, h)
         } catch (e: Exception) { log("open: ${e.message}"); cb?.invoke(false) }
     }
@@ -424,6 +434,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
 
     // ---------- Steady Pro: ultrawide + 2K 60fps ----------
     var onSteady: ((Int, Boolean) -> Unit)? = null
+    var onSaved: ((android.net.Uri, String) -> Unit)? = null
 
     fun applySteady() = h.post {
         val l = lenses.firstOrNull { it.ratio == 0.6f }
@@ -444,18 +455,10 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
         val chars = s.physId?.let { try { cc(it) } catch (e: Exception) { null } } ?: cc(l.id)
         val map = chars.get(CC.SCALER_STREAM_CONFIGURATION_MAP)!!
         val avail = map.getOutputSizes(MediaRecorder::class.java)
-        val pick = listOf(Size(2560, 1440), Size(1920, 1080))
-            .firstOrNull { p -> avail?.any { it.width == p.width && it.height == p.height } == true }
-        if (pick == null) { log("Steady Pro: no 2K/1080p video size on this lens"); return@post }
-        val minDur = map.getOutputMinFrameDuration(MediaRecorder::class.java, pick)
-        val maxFps = if (minDur > 0) (1_000_000_000.0 / minDur).toInt() else 30
-        s.video = true; s.vw = pick.width; s.vh = pick.height
-        s.fps = if (maxFps >= 58) 60 else 30
-        s.mbps = 50
-        log("Steady Pro: ${pick.width}x${pick.height} @${s.fps}fps on ${if (s.physId != null) "physical " + s.physId else "cam " + l.id}" +
-            (if (pick.height != 1440) " (2K not offered)" else "") + (if (s.fps < 60) " (60fps not offered)" else ""))
-        val f = s.fps; val is2k = pick.height == 1440
-        ui.post { onSteady?.invoke(f, is2k) }
+        if (avail?.any { it.width == 1920 && it.height == 1080 } != true) { log("Steady Pro: 1080p not offered on this lens"); return@post }
+        s.video = true; s.vw = 1920; s.vh = 1080; s.fps = 30; s.mbps = 50
+        log("Steady Pro: 1920x1080 @30fps on ${if (s.physId != null) "physical " + s.physId else "cam " + l.id}")
+        ui.post { onSteady?.invoke(30, false) }
         if (l.id == s.camId) { zoomTo(l.zoom); startSession() } else selectLens(l, true)
     }
 
@@ -534,6 +537,7 @@ class Cam(private val act: Activity, private val tv: TextureView, private val lo
             v.clear(); v.put(MediaStore.MediaColumns.IS_PENDING, 0); r.update(uri, v, null, null)
             f.delete()
             log("gallery: ${f.name}")
+            ui.post { onSaved?.invoke(uri, mime) }
         } catch (e: Exception) { log("gallery save failed (${f.name}): ${e.message}") }
     }
 
